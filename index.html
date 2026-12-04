@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ITIL CBT</title>
+<style>
+:root{font:16px system-ui,sans-serif;color:#182635;background:#f0f4f2;line-height:1.6}
+*{box-sizing:border-box}
+body{margin:0}
+header{background:#183c32;color:#fff;padding:1rem max(1.25rem,calc((100vw - 820px)/2));font-weight:750;letter-spacing:.06em}
+main{max-width:860px;margin:2rem auto;padding:0 1.25rem 2rem}
+h1{line-height:1.25;margin:.4rem 0 1rem}
+h2{font-size:1.25rem}
+section,article{background:white;border:1px solid #cfdcd5;border-radius:14px;padding:clamp(1rem,4vw,2rem);margin:1rem 0}
+p{white-space:pre-wrap;overflow-wrap:anywhere}
+button{font:inherit;font-weight:650;border:1px solid #a8bdb2;border-radius:8px;background:#fff;color:#183c32;padding:.55rem .9rem;cursor:pointer}
+button.primary,button[aria-current="step"]{background:#205440;border-color:#205440;color:#fff}
+button:disabled{cursor:default;opacity:.45}
+button:focus-visible,input:focus-visible{outline:3px solid #367aaa;outline-offset:3px}
+.actions,nav{display:flex;flex-wrap:wrap;gap:.55rem;align-items:center}
+.row{display:flex;justify-content:space-between;align-items:center;gap:.75rem;flex-wrap:wrap}
+.choice{display:flex;gap:.7rem;align-items:baseline;padding:.75rem;border:1px solid #cfdcd5;border-radius:8px;margin:.5rem 0;white-space:pre-wrap;cursor:pointer}
+.choice:has(input:checked){background:#e5f2e9;border-color:#388861}
+.done{background:#e5f2e9}
+.error{color:#903725}
+.muted{color:#50645a}
+fieldset{padding:0;border:0;margin:0 0 1rem;min-width:0}
+legend{padding:0;font-size:1.16rem;font-weight:650;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<header>ITIL CBT</header>
+<main id="app" aria-label="ITIL CBT 학습"></main>
+<script>
+const app = document.querySelector("#app");
+let session;
+const imported = new Map();
+const sample = {
+  "title": "ITIL 개념 연습 · 예제",
+  "questions": [
+    {
+      "prompt": "Which term describes a series of steps an organization undertakes to create and deliver products and services to consumers?",
+      "choices": ["A value stream", "A change schedule", "A service request", "A service level agreement"],
+      "answer": 1,
+      "explanation": "가치 흐름(value stream)은 제품과 서비스를 만들고 소비자에게 전달하기 위해 수행하는 일련의 단계입니다."
+    },
+    {
+      "prompt": "A team repeats the same sequence whenever a new employee needs IT access. What is one benefit of mapping this sequence?",
+      "choices": ["It removes the need to identify who performs each step.", "It helps the team identify handoffs and delays.", "It guarantees every request is identical.", "It prevents users from requesting access."],
+      "answer": 2,
+      "explanation": "단계별 담당자와 인수인계 지점을 표시하면 업무가 지연되는 구간을 파악할 수 있습니다."
+    }
+  ]
+};
+let errors = [];
+
+function add(parent, tag, content = "", className = "") {
+  const element = document.createElement(tag);
+  element.textContent = content;
+  element.className = className;
+  parent.append(element);
+  return element;
+}
+
+function button(parent, label, action, className = "") {
+  const element = add(parent, "button", label, className);
+  element.type = "button";
+  element.addEventListener("click", action);
+  return element;
+}
+
+function back() {
+  const changed = session.answers.some(answer => answer !== null) || session.flags.some(Boolean);
+  if (!changed || confirm("현재 풀이를 종료하고 문제 세트 목록으로 돌아갈까요?")) loadSets();
+}
+
+function validate(data) {
+  const validText = value => typeof value === "string" && value.trim();
+  if (!data || !validText(data.title) || !Array.isArray(data.questions) || !data.questions.length) {
+    throw new Error("title과 questions를 확인하세요.");
+  }
+  data.questions.forEach((question, index) => {
+    if (!question || !validText(question.prompt) || !Array.isArray(question.choices) ||
+        question.choices.length < 2 || !question.choices.every(validText)) {
+      throw new Error((index + 1) + "번 문항과 보기를 확인하세요.");
+    }
+    const answer = question.answer;
+    if (answer != null && (!Number.isInteger(answer) || answer < 1 || answer > question.choices.length)) {
+      throw new Error((index + 1) + "번 정답은 보기 번호(1부터 시작) 또는 null이어야 합니다.");
+    }
+  });
+}
+
+async function importFiles(files, folder) {
+  errors = [];
+  let count = 0;
+  for (const file of files) {
+    const path = file.webkitRelativePath || file.name;
+    if (!/\.json$/i.test(file.name) || (folder && path.split("/").length > 2)) continue;
+    count++;
+    try {
+      const data = JSON.parse((await file.text()).replace(/^\uFEFF/, ""));
+      validate(data);
+      imported.set(file.name, {...data, file: file.name});
+    } catch (error) {
+      errors.push(file.name + " — " + error.message);
+    }
+  }
+  if (!count) errors.push("선택한 위치에 JSON 파일이 없습니다.");
+  loadSets();
+}
+
+function loadSets() {
+  app.replaceChildren();
+  add(app, "h1", "문제 세트");
+  const controls = add(app, "div", "", "actions");
+  const files = add(controls, "input");
+  files.type = "file";
+  files.accept = ".json,application/json";
+  files.multiple = true;
+  files.hidden = true;
+  files.addEventListener("change", () => importFiles(Array.from(files.files), false));
+  button(controls, "JSON 파일 선택", () => files.click(), "primary");
+  const folder = add(controls, "input");
+  if ("webkitdirectory" in folder) {
+    folder.type = "file";
+    folder.webkitdirectory = true;
+    folder.hidden = true;
+    folder.addEventListener("change", () => importFiles(Array.from(folder.files), true));
+    button(controls, "questions 폴더 선택", () => folder.click());
+  } else {
+    folder.hidden = true;
+  }
+  add(app, "p", "questions 폴더 또는 JSON 파일을 선택하면 문제 세트가 추가됩니다.", "muted");
+  for (const error of errors) add(app, "p", error, "error");
+  const sets = imported.size ? imported.values() : [{...sample, file: "sample.json"}];
+  for (const set of sets) {
+    const card = add(app, "section");
+    add(card, "h2", set.title);
+    add(card, "p", set.questions.length + "문항 · " + set.file, "muted");
+    button(card, "학습 시작", () => start(set, set.questions.map((_, index) => index)), "primary");
+  }
+}
+
+function start(set, indices) {
+  session = {
+    set, indices, position: 0,
+    answers: indices.map(() => null),
+    flags: indices.map(() => false)
+  };
+  renderQuestion();
+}
+
+function go(position) {
+  session.position = position;
+  renderQuestion();
+}
+
+function renderQuestion() {
+  const {set, indices, position, answers, flags} = session;
+  const question = set.questions[indices[position]];
+  app.replaceChildren();
+  button(app, "문제 세트 목록", back);
+  add(app, "h1", set.title);
+  const progress = add(app, "p", "", "muted");
+  progress.setAttribute("aria-live", "polite");
+  const nav = add(app, "nav");
+  nav.setAttribute("aria-label", "문항 이동");
+  const tabs = indices.map((index, offset) => {
+    const tab = button(nav, String(index + 1), () => go(offset));
+    if (offset === position) tab.setAttribute("aria-current", "step");
+    return tab;
+  });
+
+  function updateProgress() {
+    const answered = answers.filter(answer => answer !== null).length;
+    progress.textContent = `${position + 1} / ${indices.length}문항 · 응답 ${answered}개`;
+    tabs.forEach((tab, offset) => {
+      const done = answers[offset] !== null;
+      const marked = flags[offset];
+      tab.textContent = `${indices[offset] + 1}${marked ? " ★" : ""}`;
+      tab.classList.toggle("done", done);
+      tab.setAttribute("aria-label", `${indices[offset] + 1}번, ${done ? "응답 완료" : "미응답"}${marked ? ", 다시 볼 문제" : ""}`);
+    });
+  }
+
+  const card = add(app, "section");
+  const group = add(card, "fieldset");
+  add(group, "legend", `${indices[position] + 1}. ${question.prompt}`);
+  question.choices.forEach((choice, index) => {
+    const label = add(group, "label", "", "choice");
+    const input = add(label, "input");
+    input.type = "radio";
+    input.name = "answer";
+    input.checked = answers[position] === index + 1;
+    add(label, "span", `${String.fromCharCode(65 + index)}. ${choice}`);
+    input.addEventListener("change", () => {
+      answers[position] = index + 1;
+      updateProgress();
+    });
+  });
+  const flag = button(card, "", () => {
+    flags[position] = !flags[position];
+    updateFlag();
+    updateProgress();
+  });
+  function updateFlag() {
+    flag.textContent = flags[position] ? "★ 표시 해제" : "☆ 나중에 다시 보기";
+    flag.setAttribute("aria-pressed", String(flags[position]));
+  }
+  updateFlag();
+  updateProgress();
+
+  const controls = add(app, "div", "", "actions");
+  button(controls, "이전 문제", () => go(position - 1)).disabled = position === 0;
+  button(controls, "다음 문제", () => go(position + 1)).disabled = position === indices.length - 1;
+  button(controls, "제출하고 결과 보기", () => {
+    const remaining = answers.filter(answer => answer === null).length;
+    if (!remaining || confirm(`미응답 문항이 ${remaining}개 있어요. 제출할까요?`)) renderResults();
+  }, "primary");
+}
+
+function renderResults() {
+  const {set, indices, answers} = session;
+  app.replaceChildren();
+  button(app, "문제 세트 목록", loadSets);
+  add(app, "h1", set.title + " · 결과");
+  const actions = add(app, "div", "", "actions");
+  let correct = 0;
+  let graded = 0;
+  const retry = [];
+  indices.forEach((index, offset) => {
+    const question = set.questions[index];
+    const answer = answers[offset];
+    const hasKey = question.answer != null;
+    const matched = hasKey && answer === question.answer;
+    if (hasKey) {
+      graded++;
+      if (matched) correct++;
+      else retry.push(index);
+    }
+    const card = add(app, "article");
+    add(card, "h2", `${index + 1}번 · ${hasKey ? (matched ? "정답" : (answer === null ? "미응답" : "오답")) : "정답 미등록"}`);
+    add(card, "p", question.prompt);
+    add(card, "p", `내 답 — ${answer === null ? "미응답" : question.choices[answer - 1]}`);
+    if (hasKey) add(card, "p", `정답 — ${question.choices[question.answer - 1]}`);
+    if (question.explanation) add(card, "p", question.explanation, "muted");
+  });
+  const score = add(app, "p", graded ? `정답 ${correct} / 채점 문항 ${graded} · ${Math.round(correct / graded * 100)}점` : "정답이 등록된 문항이 없어요.");
+  actions.before(score);
+  if (retry.length) button(actions, "오답·미응답 다시 풀기", () => start(set, retry), "primary");
+  button(actions, "전체 다시 풀기", () => start(set, set.questions.map((_, index) => index)));
+}
+loadSets();
+</script>
+</html>
